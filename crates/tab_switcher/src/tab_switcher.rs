@@ -663,14 +663,55 @@ impl PickerDelegate for TabSwitcherDelegate {
                 this.activate_item(*index, false, false, window, cx);
             })
         }
-        selected_match
-            .pane
-            .update(cx, |pane, cx| {
-                if let Some(index) = pane.index_for_item(selected_match.item.as_ref()) {
-                    pane.activate_item(index, true, true, window, cx);
+
+        let current_pane = self.pane.upgrade();
+        let selected_pane = selected_match.pane.upgrade();
+
+        match (current_pane, selected_pane) {
+            (Some(current_pane), Some(selected_pane))
+                if current_pane != selected_pane && self.is_all_panes =>
+            {
+                let item = selected_match.item.clone();
+                let database_id = self
+                    .workspace
+                    .upgrade()
+                    .and_then(|w| w.read(cx).database_id());
+
+                if item.can_split(cx) {
+                    let clone_task = item.clone_on_split(database_id, window, cx);
+                    let current_pane = current_pane.downgrade();
+                    cx.spawn_in(window, async move |_, cx| {
+                        if let Some(cloned_item) = clone_task.await {
+                            current_pane
+                                .update_in(cx, |pane, window, cx| {
+                                    pane.add_item(cloned_item, true, true, None, window, cx)
+                                })
+                                .ok();
+                        }
+                    })
+                    .detach();
+                } else {
+                    selected_match
+                        .pane
+                        .update(cx, |pane, cx| {
+                            if let Some(index) = pane.index_for_item(selected_match.item.as_ref()) {
+                                pane.activate_item(index, true, true, window, cx);
+                            }
+                        })
+                        .ok();
                 }
-            })
-            .ok();
+            }
+            _ => {
+                selected_match
+                    .pane
+                    .update(cx, |pane, cx| {
+                        if let Some(index) = pane.index_for_item(selected_match.item.as_ref()) {
+                            pane.activate_item(index, true, true, window, cx);
+                        }
+                    })
+                    .ok();
+            }
+        }
     }
 
     fn dismissed(&mut self, window: &mut Window, cx: &mut Context<Picker<TabSwitcherDelegate>>) {
